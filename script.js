@@ -26,12 +26,17 @@ const PLAYER_VALUE_PER_POINT = 5;
 // DOM Elements
 const loginSection = document.getElementById('login-section');
 const registrationSection = document.getElementById('registration-section');
+const loadingSection = document.getElementById('loading-section');
+const verificationSection = document.getElementById('verification-section');
 const gameSection = document.getElementById('game-section');
 const dashboardSection = document.getElementById('dashboard-section');
 const adminSection = document.getElementById('admin-section');
 
 const loginInput = document.getElementById('login-input'); // Renamed from email-input
 const loginBtn = document.getElementById('login-btn');
+
+const verificationInput = document.getElementById('verification-input');
+const verifyCodeBtn = document.getElementById('verify-code-btn');
 
 const usernameInput = document.getElementById('username-input');
 const registerBtn = document.getElementById('register-btn');
@@ -56,7 +61,7 @@ const leaderboardBody = document.getElementById('leaderboard-body');
 let gameState = {
     // Maps playerId -> { points: number }
     playersState: {}, 
-    // List of users: { email, username, assignedPlayerId }
+    // List of users: { email, username, assignedPlayerId, lineup: [id, id...], formation: string }
     users: [],
     currentUserEmail: null
 };
@@ -68,15 +73,34 @@ function init() {
     loadGameState();
     
     loginBtn.addEventListener('click', handleLogin);
+    verifyCodeBtn.addEventListener('click', handleVerification);
     registerBtn.addEventListener('click', handleRegistration);
     continueBtn.addEventListener('click', showDashboard);
     simulateBtn.addEventListener('click', simulateWeek);
     adminBtn.addEventListener('click', openAdminPanel);
     closeAdminBtn.addEventListener('click', closeAdminPanel);
+
+    // Add Enter key support
+    addEnterKeySupport(loginInput, handleLogin);
+    addEnterKeySupport(verificationInput, handleVerification);
+    addEnterKeySupport(usernameInput, handleRegistration);
+
+    // Initialize Pitch Logic
+    initPitchLogic();
+}
+
+function addEnterKeySupport(inputElement, callback) {
+    if (inputElement) {
+        inputElement.addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                callback();
+            }
+        });
+    }
 }
 
 function loadGameState() {
-    const storedState = localStorage.getItem('athenaGameState');
+    const storedState = localStorage.getItem('fantasyAegis_v2');
     if (storedState) {
         gameState = JSON.parse(storedState);
     } else {
@@ -87,7 +111,7 @@ function loadGameState() {
 }
 
 function saveGameState() {
-    localStorage.setItem('athenaGameState', JSON.stringify(gameState));
+    localStorage.setItem('fantasyAegis_v2', JSON.stringify(gameState));
 }
 
 function initializeMockData() {
@@ -96,26 +120,8 @@ function initializeMockData() {
         gameState.playersState[p.id] = { points: 0 };
     });
 
-    // Create some mock users
-    const mockData = [
-        { email: "zeus@olympus.com", username: "Zeus" },
-        { email: "hera@olympus.com", username: "Hera" },
-        { email: "ares@olympus.com", username: "Ares" },
-        { email: "poseidon@olympus.com", username: "Poseidon" },
-        { email: "athena@olympus.com", username: "Athena" }
-    ];
-
-    mockData.forEach(mock => {
-        const randomPlayer = playersDB[Math.floor(Math.random() * playersDB.length)];
-        gameState.users.push({
-            email: mock.email,
-            username: mock.username,
-            assignedPlayerId: randomPlayer.id
-        });
-        
-        // Give some random initial points
-        gameState.playersState[randomPlayer.id].points += Math.floor(Math.random() * 10);
-    });
+    // Initialize users as empty (Clean slate)
+    gameState.users = [];
 }
 
 function handleLogin() {
@@ -146,15 +152,33 @@ function handleLogin() {
 
     // If neither, check if it looks like an email to start registration
     if (input.includes('@')) {
-        startRegistration(input);
+        startSimulationSequence(input);
     } else {
         alert("Usuario no encontrado. Si eres nuevo, por favor introduce tu correo electrónico.");
     }
 }
 
-function startRegistration(email) {
+function startSimulationSequence(email) {
     tempEmail = email;
     loginSection.style.display = 'none';
+    loadingSection.style.display = 'block';
+
+    // Simulate sending email (2.5 seconds)
+    setTimeout(() => {
+        loadingSection.style.display = 'none';
+        verificationSection.style.display = 'block';
+    }, 2500);
+}
+
+function handleVerification() {
+    const code = verificationInput.value.trim();
+    if (code.length < 3) {
+        alert("El código sagrado parece incorrecto. Inténtalo de nuevo.");
+        return;
+    }
+    
+    // Success
+    verificationSection.style.display = 'none';
     registrationSection.style.display = 'block';
 }
 
@@ -181,7 +205,9 @@ function completeRegistration(email, username) {
     gameState.users.push({
         email: email,
         username: username,
-        assignedPlayerId: randomPlayer.id
+        assignedPlayerId: randomPlayer.id,
+        lineup: Array(7).fill(null),
+        formation: "1-3-3"
     });
     
     gameState.currentUserEmail = email;
@@ -209,6 +235,7 @@ function showDashboard() {
     dashboardSection.style.display = 'block';
 
     renderLeaderboard();
+    renderPitch(); // Render the pitch when dashboard opens
 }
 
 function renderLeaderboard() {
@@ -350,6 +377,161 @@ function getPositionLabel(pos) {
         case 'DEL': return 'Delantero';
         default: return pos;
     }
+}
+
+/* --- New Logic for Pitch & Formation --- */
+
+// Formations Definitions (Top%, Left% for 7 players)
+// Standard 7-a-side roles: GK, Defenders, Mids, Forwards
+const formations = {
+    // 1 GK, 3 DEF, 3 FWD (Aggressive)
+    "1-3-3": [
+        { top: 90, left: 50, role: "POR" }, // GK
+        { top: 60, left: 20, role: "DEF" }, { top: 60, left: 50, role: "DEF" }, { top: 60, left: 80, role: "DEF" },
+        { top: 20, left: 20, role: "DEL" }, { top: 20, left: 50, role: "DEL" }, { top: 20, left: 80, role: "DEL" }
+    ],
+    // 1 GK, 2 DEF, 3 MED, 1 DEL (Balanced)
+    "1-2-3-1": [
+        { top: 90, left: 50, role: "POR" }, // GK
+        { top: 70, left: 30, role: "DEF" }, { top: 70, left: 70, role: "DEF" },
+        { top: 40, left: 20, role: "MED" }, { top: 40, left: 50, role: "MED" }, { top: 40, left: 80, role: "MED" },
+        { top: 15, left: 50, role: "DEL" }
+    ],
+    // 1 GK, 3 DEF, 2 MED, 1 DEL (Tree) - Wait, 1+3+2+1 = 7
+    "1-3-2-1": [
+        { top: 90, left: 50, role: "POR" },
+        { top: 65, left: 20, role: "DEF" }, { top: 65, left: 50, role: "DEF" }, { top: 65, left: 80, role: "DEF" },
+        { top: 40, left: 35, role: "MED" }, { top: 40, left: 65, role: "MED" },
+        { top: 15, left: 50, role: "DEL" }
+    ],
+    // 1 GK, 4 DEF, 2 DEL (Wall) - 1+4+2 = 7
+    "1-4-2": [
+        { top: 90, left: 50, role: "POR" },
+        { top: 60, left: 15, role: "DEF" }, { top: 60, left: 38, role: "DEF" }, { top: 60, left: 62, role: "DEF" }, { top: 60, left: 85, role: "DEF" },
+        { top: 20, left: 35, role: "DEL" }, { top: 20, left: 65, role: "DEL" }
+    ]
+};
+
+const pitchContainer = document.getElementById('pitch');
+const formationSelect = document.getElementById('formation-select');
+const playerModal = document.getElementById('player-modal');
+const closeModalBtn = document.getElementById('close-modal');
+const modalPlayerList = document.getElementById('modal-player-list');
+
+let currentSlotIndex = null; // Which slot is being edited
+
+// Append these to init()
+function initPitchLogic() {
+    formationSelect.addEventListener('change', handleFormationChange);
+    closeModalBtn.addEventListener('click', () => playerModal.style.display = 'none');
+    window.onclick = function(event) {
+        if (event.target == playerModal) {
+            playerModal.style.display = 'none';
+        }
+    }
+}
+
+function handleFormationChange() {
+    const newFormation = formationSelect.value;
+    const currentUser = getCurrentUser();
+    if (currentUser) {
+        currentUser.formation = newFormation;
+        // Trim or Pad lineup if size changed (though all are 7 for now)
+        saveGameState();
+        renderPitch();
+    }
+}
+
+function renderPitch() {
+    const currentUser = getCurrentUser();
+    if (!currentUser) return;
+
+    // Initialize lineup if missing
+    if (!currentUser.lineup || currentUser.lineup.length !== 7) {
+        currentUser.lineup = Array(7).fill(null); // 7 Empty slots
+    }
+    if (!currentUser.formation) {
+        currentUser.formation = "1-3-3";
+    }
+
+    // Update select value
+    formationSelect.value = currentUser.formation;
+
+    // Clear pitch
+    pitchContainer.innerHTML = '';
+
+    const formationConfig = formations[currentUser.formation];
+
+    formationConfig.forEach((pos, index) => {
+        const slot = document.createElement('div');
+        slot.className = 'player-slot';
+        slot.style.top = pos.top + '%';
+        slot.style.left = pos.left + '%';
+        
+        const playerId = currentUser.lineup[index];
+        
+        if (playerId) {
+            const player = playersDB.find(p => p.id === playerId);
+            slot.innerHTML = `
+                <div class="slot-pos">${player.position}</div>
+                <div class="slot-name">${player.name}</div>
+            `;
+            slot.style.background = "#DAA520"; // Gold for occupied
+            slot.style.color = "#000";
+        } else {
+            slot.innerHTML = `<div class="slot-pos">${pos.role}</div>`;
+            slot.style.background = "rgba(0, 51, 160, 0.9)"; // Blue for empty
+            slot.style.color = "#fff";
+        }
+
+        slot.onclick = () => openPlayerSelection(index);
+        pitchContainer.appendChild(slot);
+    });
+}
+
+function openPlayerSelection(slotIndex) {
+    currentSlotIndex = slotIndex;
+    playerModal.style.display = 'flex';
+    renderPlayerList();
+}
+
+function renderPlayerList() {
+    modalPlayerList.innerHTML = '';
+    
+    // Sort players by Position
+    const sortedPlayers = [...playersDB].sort((a,b) => a.position.localeCompare(b.position));
+
+    sortedPlayers.forEach(player => {
+        const div = document.createElement('div');
+        div.className = 'player-card-mini';
+        div.innerHTML = `
+            <strong>${player.name}</strong><br>
+            <span style="font-size: 0.8em">${player.position}</span>
+        `;
+        div.onclick = () => selectPlayerForSlot(player.id);
+        modalPlayerList.appendChild(div);
+    });
+}
+
+function selectPlayerForSlot(playerId) {
+    const currentUser = getCurrentUser();
+    if (currentUser && currentSlotIndex !== null) {
+        // Check if player is already in lineup (prevent duplicates)
+        // If player is already in another slot, remove them from there?
+        const existingIndex = currentUser.lineup.indexOf(playerId);
+        if (existingIndex !== -1 && existingIndex !== currentSlotIndex) {
+            currentUser.lineup[existingIndex] = null; // Remove from old slot
+        }
+
+        currentUser.lineup[currentSlotIndex] = playerId;
+        saveGameState();
+        renderPitch();
+        playerModal.style.display = 'none';
+    }
+}
+
+function getCurrentUser() {
+    return gameState.users.find(u => u.email === gameState.currentUserEmail);
 }
 
 // Start
